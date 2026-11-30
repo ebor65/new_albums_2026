@@ -2,13 +2,21 @@ import argparse
 import json
 import os
 import re
+import sys
+import threading
 import time
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
 
 import requests
 import tidalapi
+
+from tidal_common import fetch_all, quality_info, release_kind
+
+# Album titles contain non-ASCII characters; piped output (e.g. from app.py) defaults to cp1252 on Windows
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # How far back to collect releases. The page lets you narrow the range further.
 DAYS_BACK = 365
@@ -23,7 +31,10 @@ parser.add_argument(
     help="skip the genre backfill of existing releases and avoid slow MusicBrainz lookups "
     "when LASTFM_API_KEY is set (without a key, only the MusicBrainz album lookup is used)",
 )
-FAST = parser.parse_args().fast
+parser.add_argument("--no-open", action="store_true", help="do not open the page in the browser when done")
+_args = parser.parse_args()
+FAST = _args.fast
+NO_OPEN = _args.no_open
 # Releases without genres are retried at most once per this many days
 BACKFILL_RETRY_DAYS = 30
 
@@ -32,17 +43,6 @@ session = tidalapi.Session()
 # tidal_session.json. Later runs reuse (and auto-refresh) the saved login.
 # Keep this file private: it grants access to your TIDAL account.
 session.login_session_file(Path(__file__).with_name("tidal_session.json"))
-
-
-def fetch_all(fetch, page_size=50):
-    """Call a paged tidalapi method until it returns no more items."""
-    items, offset = [], 0
-    while True:
-        page = fetch(limit=page_size, offset=offset)
-        items.extend(page)
-        if len(page) < page_size:
-            return items
-        offset += page_size
 
 
 start_date = date.today() - timedelta(days=DAYS_BACK)
@@ -240,42 +240,15 @@ def get_description(album):
     return text.strip()
 
 
-def quality_info(album):
-    """Return (rank, label) for an album. Higher rank = better version."""
-    tags = {str(t).upper() for t in (getattr(album, "media_metadata_tags", None) or [])}
-    base = str(getattr(album, "audio_quality", "") or "").upper()
-    labels = []
-    rank = 0
-    if "HIRES_LOSSLESS" in tags or base in ("HI_RES", "HI_RES_LOSSLESS"):
-        labels.append("Hi-Res Lossless")
-        rank = 3
-    elif "LOSSLESS" in tags or base == "LOSSLESS":
-        labels.append("Lossless")
-        rank = 2
-    elif base:
-        labels.append(base.replace("_", " ").title())
-        rank = 1
-    if "DOLBY_ATMOS" in tags:
-        labels.append("Dolby Atmos")
-        rank += 0.5
-    if "SONY_360RA" in tags:
-        labels.append("360 Reality Audio")
-    return rank, " + ".join(labels)
-
-
-def release_kind(album):
-    """Return 'Live', 'Album', 'EP' or 'Single'."""
-    title = f"{album.name or ''} {getattr(album, 'version', '') or ''}"
-    if re.search(r"\blive\b", title, re.IGNORECASE):
-        return "Live"
-    kind = str(getattr(album, "type", "") or "").upper()
-    return {"EP": "EP", "SINGLE": "Single"}.get(kind, "Album")
-
-
 # Step 1: collect releases. TIDAL often lists one release several times (different audio
 # qualities, explicit/clean). Keep only the best version of each.
-best = {}
-for artist in followed_artists:
+SCAN_WORKERS = 8  # parallel TIDAL requests while scanning artists
+_scan_lock = threading.Lock()
+_scan_done = [0]
+
+
+def fetch_releases(artist):
+    """Return all albums, EPs and singles of one artist (network only, safe to run in threads)."""
     releases = []
     # get_albums returns full albums, get_ep_singles returns EPs and singles
     for fetch in (artist.get_albums, artist.get_ep_singles):
@@ -283,6 +256,18 @@ for artist in followed_artists:
             releases.extend(fetch_all(fetch))
         except Exception as e:
             print(f"Skipping {fetch.__name__} for {artist.name}: {e}")
+    with _scan_lock:
+        _scan_done[0] += 1
+        if _scan_done[0] % 100 == 0:
+            print(f"  scanned {_scan_done[0]} of {len(followed_artists)} artists...")
+    return releases
+
+
+best = {}
+with ThreadPoolExecutor(max_workers=SCAN_WORKERS) as pool:
+    scanned = list(zip(followed_artists, pool.map(fetch_releases, followed_artists)))
+print(f"Scanned {len(scanned)} artists.")
+for artist, releases in scanned:
     for album in releases:
         if not (album.release_date and start_date <= album.release_date.date() <= end_date):
             continue
@@ -468,6 +453,19 @@ page = """<!doctype html>
   .links a:hover { background: var(--accent-soft); }
   .links a.spotify { color: #1db954; }
   .links a.spotify:hover { background: color-mix(in srgb, #1db954 15%, transparent); }
+  .actions { display: flex; gap: .5rem; align-items: center; }
+  .actions button[hidden], #log[hidden] { display: none; }
+  #update, #fast, .links button { font: inherit; font-size: .85rem; font-weight: 500; padding: .35rem .9rem; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--accent); cursor: pointer; box-shadow: var(--shadow); }
+  #update:hover, #fast:hover, .links button:hover { background: var(--accent-soft); }
+  #update:disabled, #fast:disabled { opacity: .5; cursor: progress; }
+  .links button { box-shadow: none; padding: .3rem .8rem; }
+  #log { max-height: 12rem; overflow: auto; margin: 0 0 1rem; padding: .75rem 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; font-size: .8rem; white-space: pre-wrap; color: var(--muted); }
+  dialog { width: min(1100px, 96vw); max-height: 92vh; padding: 1rem; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); color: var(--text); }
+  dialog::backdrop { background: rgba(0,0,0,.5); }
+  .dlg-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+  .dlg-head button { font-size: 1.5rem; line-height: 1; border: 0; background: none; color: var(--text); cursor: pointer; }
+  .dlg-tools { display: flex; gap: 1rem; align-items: center; margin: .75rem 0 1rem; }
+  .dlg-tools input { flex: 1; }
   .body { display: flex; flex-direction: column; min-width: 0; }
   .head { min-width: 0; }
   /* Touch devices: larger tap targets, 16px inputs (stops iOS zoom on focus) */
@@ -506,8 +504,21 @@ page = """<!doctype html>
 <body>
 <header>
   <h1>New albums from followed artists</h1>
-  <button id="theme" type="button" title="Toggle dark / light theme" aria-label="Toggle theme"></button>
+  <div class="actions">
+    <button id="update" type="button" class="app-only" hidden>Update</button>
+    <button id="fast" type="button" class="app-only" hidden title="Same as --fast: skips the genre backfill">Fast update</button>
+    <button id="theme" type="button" title="Toggle dark / light theme" aria-label="Toggle theme"></button>
+  </div>
 </header>
+<pre id="log" hidden></pre>
+<dialog id="all">
+  <div class="dlg-head"><h2 id="all-title"></h2><button type="button" id="all-close" aria-label="Close">&times;</button></div>
+  <div class="dlg-tools">
+    <input type="search" id="all-q" placeholder="Search this artist">
+    <strong id="all-count"></strong>
+  </div>
+  <ul id="all-list"></ul>
+</dialog>
 <div class="filters">
   <button type="button" id="filter-toggle" aria-expanded="false" aria-controls="filter-fields">Filters</button>
   <div class="filter-fields" id="filter-fields">
@@ -563,32 +574,117 @@ function render() {
   const list = $("list");
   list.replaceChildren();
   if (!shown.length) list.append(el("li", "No releases match these filters.", {class: "empty"}));
-  for (const a of shown) {
-    const li = el("li");
-    if (a.cover) li.append(el("img", "", {src: a.cover, alt: "", loading: "lazy", decoding: "async"}));
-    const box = el("div", "", {class: "body"});
-    const head = el("div", "", {class: "head"});
-    head.append(el("h2", a.artist + " – " + a.album));
-    const meta = el("p", "", {class: "meta"});
-    meta.append(el("span", a.kind, {class: "badge"}));
-    meta.append(el("span", "Released " + a.date));
-    if (a.quality) meta.append(el("span", a.quality));
-    head.append(meta);
-    box.append(head);
+  for (const a of shown) list.append(card(a, true));
+}
+
+function card(a, withAll) {
+  const li = el("li");
+  if (a.cover) li.append(el("img", "", {src: a.cover, alt: "", loading: "lazy", decoding: "async"}));
+  const box = el("div", "", {class: "body"});
+  const head = el("div", "", {class: "head"});
+  head.append(el("h2", a.artist + " \\u2013 " + a.album));
+  const meta = el("p", "", {class: "meta"});
+  meta.append(el("span", a.kind, {class: "badge"}));
+  meta.append(el("span", "Released " + a.date));
+  if (a.quality) meta.append(el("span", a.quality));
+  head.append(meta);
+  box.append(head);
+  if (a.genres && a.genres.length) {
     const genres = el("div", "", {class: "genres"});
-    if (a.genres.length) for (const g of a.genres) genres.append(el("span", g, {class: "genre"}));
-    else genres.append(el("span", "Genre unknown", {class: "genre"}));
+    for (const g of a.genres) genres.append(el("span", g, {class: "genre"}));
     box.append(genres);
-    if (a.description) box.append(el("p", a.description, {class: "desc"}));
-    const links = el("div", "", {class: "links"});
-    links.append(el("a", "Open in TIDAL app", {href: a.app_link}));
-    links.append(el("a", "Web player", {href: a.web_link, target: "_blank", rel: "noopener"}));
-    if (a.spotify_link) links.append(el("a", "Open in Spotify", {href: a.spotify_link, target: "_blank", rel: "noopener", class: "spotify"}));
-    box.append(links);
-    li.append(box);
-    list.append(li);
+  } else if (withAll) {
+    const unknown = el("div", "", {class: "genres"});
+    unknown.append(el("span", "Genre unknown", {class: "genre"}));
+    box.append(unknown);
+  }
+  if (a.description) box.append(el("p", a.description, {class: "desc"}));
+  const links = el("div", "", {class: "links"});
+  links.append(el("a", "Open in TIDAL app", {href: a.app_link}));
+  links.append(el("a", "Web player", {href: a.web_link, target: "_blank", rel: "noopener"}));
+  if (a.spotify_link) links.append(el("a", "Open in Spotify", {href: a.spotify_link, target: "_blank", rel: "noopener", class: "spotify"}));
+  if (withAll && APP) {
+    const b = el("button", "All releases", {type: "button", title: "Show every release of this artist"});
+    b.addEventListener("click", () => showAll(a.artist));
+    links.append(b);
+  }
+  box.append(links);
+  li.append(box);
+  return li;
+}
+
+// ---- Local app mode: only active when served by app.py ----
+let APP = false;
+let allReleases = [];
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function renderAll() {
+  const q = $("all-q").value.trim().toLowerCase();
+  const shown = allReleases.filter(a => !q || (a.album + " " + a.kind + " " + a.date.slice(0, 4)).toLowerCase().includes(q));
+  $("all-count").textContent = shown.length + " of " + allReleases.length;
+  const list = $("all-list");
+  list.replaceChildren(...shown.map(a => card(a, false)));
+  if (!shown.length) list.append(el("li", "No releases match.", {class: "empty"}));
+}
+async function showAll(artist) {
+  $("all-title").textContent = artist + " \\u2013 all releases";
+  $("all-q").value = "";
+  allReleases = [];
+  $("all-count").textContent = "Loading...";
+  $("all-list").replaceChildren();
+  $("all").showModal();
+  try {
+    allReleases = (await api("/api/artist-releases?name=" + encodeURIComponent(artist))).releases;
+    renderAll();
+  } catch (e) {
+    $("all-count").textContent = "";
+    $("all-list").replaceChildren(el("li", "Could not load releases: " + e.message, {class: "empty"}));
   }
 }
+$("all-close").addEventListener("click", () => $("all").close());
+$("all-q").addEventListener("input", renderAll);
+
+async function runUpdate(fast) {
+  const log = $("log");
+  log.hidden = false;
+  log.textContent = "";
+  $("update").disabled = $("fast").disabled = true;
+  try {
+    await api("/api/update", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({fast})});
+    pollUpdate(0);
+  } catch (e) {
+    log.textContent = e.message;
+    $("update").disabled = $("fast").disabled = false;
+  }
+}
+async function pollUpdate(since) {
+  const log = $("log");
+  try {
+    const s = await api("/api/update/status?since=" + since);
+    if (s.lines.length) {
+      log.textContent += s.lines.join("\\n") + "\\n";
+      log.scrollTop = log.scrollHeight;
+    }
+    if (s.running) return setTimeout(() => pollUpdate(s.next), 1000);
+    log.textContent += s.returncode === 0 ? "\\nDone. Reloading..." : "\\nFailed (exit code " + s.returncode + ").";
+    if (s.returncode === 0) setTimeout(() => location.reload(), 1500);
+  } catch (e) {
+    log.textContent += "\\n" + e.message;
+  }
+  $("update").disabled = $("fast").disabled = false;
+}
+api("/api/status").then(s => {
+  APP = true;
+  document.querySelectorAll(".app-only").forEach(b => { b.hidden = false; });
+  $("update").addEventListener("click", () => runUpdate(false));
+  $("fast").addEventListener("click", () => runUpdate(true));
+  render();
+  if (s.running) { $("update").disabled = $("fast").disabled = true; $("log").hidden = false; pollUpdate(0); }
+}).catch(() => {});
 // Filter panel toggle (phone only; always open on wide screens)
 $("filter-toggle").addEventListener("click", () => {
   const open = document.querySelector(".filters").classList.toggle("open");
@@ -614,4 +710,5 @@ render();
 
 out_file.write_text(page, encoding="utf-8")
 print(f"\nAdded {new_count} new releases. Saved {len(albums)} releases to {out_file}")
-webbrowser.open(out_file.as_uri())
+if not NO_OPEN:
+    webbrowser.open(out_file.as_uri())

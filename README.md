@@ -33,6 +33,14 @@ On the first run the script prints a TIDAL login URL. Open it, authorize, and th
 
 `--fast` skips the genre backfill of saved releases and avoids slow MusicBrainz lookups when a Last.fm key is set.
 
+### Local web UI
+
+```
+python app.py
+```
+
+Opens http://127.0.0.1:8765 (localhost only, no extra dependencies; `--port` and `--no-browser` are available). The page gets **Update** and **Fast update** buttons with a live log, and an **All releases** button on each card that lists every release of that artist regardless of date. The all-releases list is temporary and is not saved. The command line options keep working. On Windows, `start.bat` runs the same command.
+
 ## Optional configuration
 
 Set these environment variables before running.
@@ -71,6 +79,9 @@ MusicBrainz allows one request per second, so the first run with many new releas
 | File | Purpose |
 | --- | --- |
 | `NewAlbumsThisYear.py` | The generator script, including the HTML template. |
+| `app.py` | Local web UI. Runs the generator and serves the page. |
+| `tidal_common.py` | Helpers shared by the script and the UI. |
+| `start.bat` | Windows shortcut for `python app.py`. |
 | `new_albums.html` | Generated page. It also stores the release data, so keep it between runs. |
 | `tidal_session.json` | Your TIDAL login. Ignored by git. Never commit or share it. |
 | `requirements.txt` | Python dependencies. |
