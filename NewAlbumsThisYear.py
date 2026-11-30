@@ -455,6 +455,9 @@ page = """<!doctype html>
   .links a.spotify:hover { background: color-mix(in srgb, #1db954 15%, transparent); }
   .actions { display: flex; gap: .5rem; align-items: center; }
   .actions button[hidden], #log[hidden] { display: none; }
+  #artists-link { font-size: .85rem; font-weight: 500; padding: .35rem .9rem; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--accent); text-decoration: none; box-shadow: var(--shadow); }
+  #artists-link:hover { background: var(--accent-soft); }
+  #artists-link[hidden] { display: none; }
   #update, #fast, .links button { font: inherit; font-size: .85rem; font-weight: 500; padding: .35rem .9rem; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--accent); cursor: pointer; box-shadow: var(--shadow); }
   #update:hover, #fast:hover, .links button:hover { background: var(--accent-soft); }
   #update:disabled, #fast:disabled { opacity: .5; cursor: progress; }
@@ -505,6 +508,7 @@ page = """<!doctype html>
 <header>
   <h1>New albums from followed artists</h1>
   <div class="actions">
+    <a href="/artists" id="artists-link" class="app-only" hidden>Artists A–Z</a>
     <button id="update" type="button" class="app-only" hidden>Update</button>
     <button id="fast" type="button" class="app-only" hidden title="Same as --fast: skips the genre backfill">Fast update</button>
     <button id="theme" type="button" title="Toggle dark / light theme" aria-label="Toggle theme"></button>
@@ -680,6 +684,13 @@ async function pollUpdate(since) {
 api("/api/status").then(s => {
   APP = true;
   document.querySelectorAll(".app-only").forEach(b => { b.hidden = false; });
+  // Artist filter lists every followed artist, not only those with a release in this file
+  api("/api/artists").then(r => {
+    const sel = $("artist"), have = new Set([...sel.options].map(o => o.value));
+    const extra = r.artists.map(a => a.name).filter(n => n && !have.has(n));
+    for (const n of extra) sel.append(el("option", n, {value: n}));
+    [...sel.options].slice(1).sort((a, b) => a.value.localeCompare(b.value, undefined, {numeric: true})).forEach(o => sel.append(o));
+  }).catch(() => {});
   $("update").addEventListener("click", () => runUpdate(false));
   $("fast").addEventListener("click", () => runUpdate(true));
   render();

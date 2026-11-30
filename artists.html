@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Followed Artists</title>
+<script>
+  try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<style>
+  :root {
+    --bg: #f5f6fa; --surface: #fff; --surface-2: #eef0f6; --border: #dde1ea;
+    --text: #1b1e27; --muted: #6a7184; --accent: #4f46e5; --accent-soft: #e6e4fd;
+    --shadow: 0 1px 2px rgba(20,24,40,.06), 0 4px 16px rgba(20,24,40,.06);
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f1117; --surface: #181b24; --surface-2: #21252f; --border: #2b303c;
+    --text: #e8eaf1; --muted: #9097aa; --accent: #8b87ff; --accent-soft: #2a2858;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 16px rgba(0,0,0,.35);
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f1117; --surface: #181b24; --surface-2: #21252f; --border: #2b303c;
+      --text: #e8eaf1; --muted: #9097aa; --accent: #8b87ff; --accent-soft: #2a2858;
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 16px rgba(0,0,0,.35);
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; max-width: 1240px; margin: 0 auto; padding: 1.5rem 1rem 3rem; background: var(--bg); color: var(--text); line-height: 1.5; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1rem; }
+  h1 { margin: 0; font-size: 1.6rem; letter-spacing: -.02em; }
+  .actions { display: flex; gap: .5rem; align-items: center; }
+  .actions a, #theme { border: 1px solid var(--border); background: var(--surface); color: var(--accent); box-shadow: var(--shadow); text-decoration: none; font-size: .85rem; font-weight: 500; padding: .35rem .9rem; border-radius: 8px; }
+  #theme { width: 2.5rem; height: 2.5rem; border-radius: 50%; padding: 0; color: var(--text); font-size: 1.15rem; cursor: pointer; }
+  .actions a:hover, #theme:hover { background: var(--accent-soft); }
+  .bar { position: sticky; top: .5rem; z-index: 2; padding: .75rem 1rem; margin-bottom: 1.25rem; background: color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter: blur(10px); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); }
+  .search { display: flex; gap: 1rem; align-items: center; }
+  input[type=search] { flex: 1; font: inherit; font-size: .95rem; padding: .4rem .7rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); }
+  input:focus, a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #count { color: var(--accent); font-size: .9rem; white-space: nowrap; }
+  #letters { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .6rem; }
+  #letters a, #letters span { min-width: 1.9rem; text-align: center; padding: .15rem .35rem; border-radius: 6px; font-size: .85rem; font-weight: 600; text-decoration: none; }
+  #letters a { color: var(--accent); background: var(--accent-soft); }
+  #letters span { color: var(--muted); opacity: .4; }
+  section { margin-bottom: 1.5rem; scroll-margin-top: 8.5rem; }
+  h2 { margin: 0 0 .6rem; font-size: 1.2rem; color: var(--accent); border-bottom: 1px solid var(--border); padding-bottom: .2rem; }
+  ul { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: .6rem; }
+  li { display: flex; gap: .75rem; align-items: center; padding: .5rem .7rem; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+  li:hover { border-color: var(--accent); }
+  img, .ph { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; flex-shrink: 0; background: var(--surface-2); }
+  .name { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+  .links { display: flex; gap: .3rem; }
+  .links a { padding: .2rem .55rem; border-radius: 6px; border: 1px solid var(--border); color: var(--accent); text-decoration: none; font-size: .78rem; }
+  .links a:hover { background: var(--accent-soft); }
+  .msg { text-align: center; color: var(--muted); padding: 2rem 0; }
+  @media (pointer: coarse) { input[type=search] { font-size: 16px; min-height: 2.6rem; } .links a { padding: .45rem .7rem; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Followed artists</h1>
+  <div class="actions">
+    <a href="/">New albums</a>
+    <button id="theme" type="button" title="Toggle dark / light theme" aria-label="Toggle theme"></button>
+  </div>
+</header>
+<div class="bar">
+  <div class="search">
+    <input type="search" id="q" placeholder="Find an artist (press / to focus)" autocomplete="off">
+    <strong id="count"></strong>
+  </div>
+  <nav id="letters" aria-label="Jump to letter"></nav>
+</div>
+<main id="main"><p class="msg">Loading...</p></main>
+<script>
+const $ = id => document.getElementById(id);
+function el(tag, text, attrs) {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+  return e;
+}
+// Letter bucket: first character without accents ("Édith" -> E); anything else -> "#"
+function bucket(name) {
+  const c = name.normalize("NFD").replace(/[̀-ͯ]/g, "").trim().charAt(0).toUpperCase();
+  return /[A-Z]/.test(c) ? c : "#";
+}
+// Search ignores case and accents
+const fold = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+let ARTISTS = [];
+const LETTERS = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+
+function render() {
+  const q = fold($("q").value.trim());
+  const shown = ARTISTS.filter(a => !q || a.folded.includes(q));
+  $("count").textContent = shown.length + " of " + ARTISTS.length;
+  const groups = new Map(LETTERS.map(l => [l, []]));
+  for (const a of shown) groups.get(a.letter).push(a);
+  const main = $("main");
+  main.replaceChildren();
+  if (!shown.length) main.append(el("p", "No artist matches.", {class: "msg"}));
+  const nav = $("letters");
+  nav.replaceChildren();
+  for (const [letter, items] of groups) {
+    nav.append(items.length ? el("a", letter, {href: "#L" + (letter === "#" ? "other" : letter)}) : el("span", letter));
+    if (!items.length) continue;
+    const sec = el("section", "", {id: "L" + (letter === "#" ? "other" : letter)});
+    sec.append(el("h2", letter + "  (" + items.length + ")"));
+    const ul = el("ul");
+    for (const a of items) {
+      const li = el("li");
+      li.append(a.picture ? el("img", "", {src: a.picture, alt: "", loading: "lazy", decoding: "async"}) : el("div", "", {class: "ph"}));
+      li.append(el("span", a.name, {class: "name"}));
+      const links = el("div", "", {class: "links"});
+      links.append(el("a", "App", {href: a.app_link, title: "Open in TIDAL app"}));
+      links.append(el("a", "Web", {href: a.web_link, target: "_blank", rel: "noopener", title: "Open in web player"}));
+      li.append(links);
+      ul.append(li);
+    }
+    sec.append(ul);
+    main.append(sec);
+  }
+}
+
+fetch("/api/artists").then(async r => {
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  ARTISTS = j.artists.map(a => ({...a, letter: bucket(a.name), folded: fold(a.name)}));
+  render();
+}).catch(e => {
+  $("main").replaceChildren(el("p", "Could not load artists: " + e.message + ". Open this page through python app.py.", {class: "msg"}));
+});
+
+$("q").addEventListener("input", render);
+// "/" focuses the search box, Enter opens the first match in the TIDAL app
+document.addEventListener("keydown", e => {
+  if (e.key === "/" && document.activeElement !== $("q")) { e.preventDefault(); $("q").focus(); }
+});
+$("q").addEventListener("keydown", e => {
+  if (e.key === "Escape") { $("q").value = ""; render(); }
+  if (e.key === "Enter") { const a = document.querySelector("li .links a"); if (a) a.click(); }
+});
+
+const root = document.documentElement;
+const isDark = () => root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+const syncIcon = () => { $("theme").textContent = isDark() ? "☀" : "☾"; };
+$("theme").addEventListener("click", () => {
+  const next = isDark() ? "light" : "dark";
+  root.dataset.theme = next;
+  try { localStorage.setItem("theme", next); } catch (e) {}
+  syncIcon();
+});
+syncIcon();
+</script>
+</body>
+</html>

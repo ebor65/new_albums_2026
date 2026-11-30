@@ -26,6 +26,7 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / "new_albums.html"
+ARTISTS_PAGE = HERE / "artists.html"
 SCRIPT = HERE / "NewAlbumsThisYear.py"
 SESSION_FILE = HERE / "tidal_session.json"
 FOLLOWED_TTL = 600  # seconds the followed-artist list is cached
@@ -49,6 +50,26 @@ def followed_artists():
         _tidal["artists"] = fetch_all(get_session().user.favorites.artists)
         _tidal["loaded"] = time.time()
     return _tidal["artists"]
+
+
+def artist_list():
+    """Every followed artist, sorted by name, for the A-Z page."""
+    out = []
+    for artist in followed_artists():
+        try:
+            picture = artist.image(160) if getattr(artist, "picture", None) else ""
+        except Exception:
+            picture = ""
+        out.append(
+            {
+                "name": artist.name or "",
+                "app_link": f"tidal://artist/{artist.id}",
+                "web_link": f"https://tidal.com/browse/artist/{artist.id}",
+                "picture": picture,
+            }
+        )
+    out.sort(key=lambda a: a["name"].casefold())
+    return out
 
 
 def find_artist(name):
@@ -157,6 +178,15 @@ class Handler(BaseHTTPRequestHandler):
             if not PAGE.exists():
                 return self._send(404, b"new_albums.html does not exist yet. Click Update after opening /api/status.", "text/plain")
             return self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+        if url.path == "/artists":
+            if not ARTISTS_PAGE.exists():
+                return self._send(404, b"artists.html is missing.", "text/plain")
+            return self._send(200, ARTISTS_PAGE.read_bytes(), "text/html; charset=utf-8")
+        if url.path == "/api/artists":
+            try:
+                return self._send(200, {"artists": artist_list()})
+            except Exception as e:
+                return self._send(500, {"error": str(e)})
         if url.path == "/api/status":
             return self._send(200, {"running": _update["running"]})
         if url.path == "/api/update/status":
