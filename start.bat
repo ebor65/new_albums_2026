@@ -1,1 +1,1 @@
-cd /d C:\tidal && python app.py
+python app.py
